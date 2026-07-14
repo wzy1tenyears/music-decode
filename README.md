@@ -61,7 +61,7 @@ Windows：
 Android：
 
 ```powershell
-adb install -r .\android-app\build\music_decode-debug.apk
+adb install -r .\android-app\build\music_decode-release.apk
 ```
 
 ## Windows 命令行用法
@@ -126,11 +126,19 @@ cd android-app
 .\build.ps1 -SdkRoot "D:\Android\Sdk"
 ```
 
-输出文件：
+调试包输出：
 
 ```text
 android-app\build\music_decode-debug.apk
 ```
+
+正式包使用仓库外的签名密钥，并通过环境变量注入密钥路径、别名和密码：
+
+```powershell
+.\build.ps1 -SdkRoot "D:\Android\Sdk" -Configuration release -VersionCode 1 -VersionName "1.0.0"
+```
+
+正式包输出为 `android-app\build\music_decode-release.apk`。签名变量说明见 `android-app/README.md`。
 
 ## Windows 构建
 

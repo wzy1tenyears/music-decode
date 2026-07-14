@@ -14,7 +14,7 @@
 
 KGG 可以被识别，但它依赖 Windows 酷狗音乐客户端的本机密钥缓存，Android 版无法自动取得该密钥。需要处理 `.kgg` 时，请先在 Windows 酷狗客户端播放一次文件，再使用 Windows 版 `music_decode.exe` 解码。
 
-## 命令行构建
+## 调试构建
 
 ```powershell
 cd android-app
@@ -27,8 +27,29 @@ cd android-app
 android-app\build\music_decode-debug.apk
 ```
 
+调试签名保存在被 Git 忽略的 `.signing` 目录中，因此重复构建可以覆盖安装。
+
+## 正式构建
+
+正式包必须使用仓库外的稳定签名密钥。构建前，将以下变量注入当前进程：
+
+- `MUSIC_DECODE_RELEASE_KEYSTORE`：密钥库完整路径
+- `MUSIC_DECODE_KEY_ALIAS`：签名密钥别名
+- `MUSIC_DECODE_STORE_PASSWORD`：密钥库密码
+- `MUSIC_DECODE_KEY_PASSWORD`：签名密钥密码
+
+```powershell
+.\build.ps1 -SdkRoot "D:\Android\Sdk" -Configuration release -VersionCode 1 -VersionName "1.0.0"
+```
+
+输出：
+
+```text
+android-app\build\music_decode-release.apk
+```
+
 ## 安装
 
 ```powershell
-adb install -r .\build\music_decode-debug.apk
+adb install -r .\build\music_decode-release.apk
 ```

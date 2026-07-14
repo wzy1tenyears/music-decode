@@ -1,6 +1,9 @@
 param(
     [string]$SdkRoot = "",
-    [string]$Configuration = "debug"
+    [ValidateSet("debug", "release")]
+    [string]$Configuration = "debug",
+    [int]$VersionCode = 1,
+    [string]$VersionName = "1.0.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +18,13 @@ if ([string]::IsNullOrWhiteSpace($SdkRoot)) {
     }
 }
 
+if ($VersionCode -lt 1) {
+    throw "VersionCode must be greater than zero."
+}
+if ([string]::IsNullOrWhiteSpace($VersionName)) {
+    throw "VersionName must not be empty."
+}
+
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BuildDir = Join-Path $ProjectRoot "build"
 $GeneratedDir = Join-Path $BuildDir "generated"
@@ -22,11 +32,35 @@ $ClassesDir = Join-Path $BuildDir "classes"
 $ClassesJar = Join-Path $BuildDir "classes.jar"
 $DexDir = Join-Path $BuildDir "dex"
 $CompiledResDir = Join-Path $BuildDir "compiled-res"
-$UnsignedApk = Join-Path $BuildDir "music_decode-unsigned.apk"
-$AlignedApk = Join-Path $BuildDir "music_decode-aligned.apk"
-$OutputApk = Join-Path $BuildDir "music_decode-debug.apk"
-$Keystore = Join-Path $BuildDir "debug.keystore"
+$UnsignedApk = Join-Path $BuildDir "music_decode-$Configuration-unsigned.apk"
+$AlignedApk = Join-Path $BuildDir "music_decode-$Configuration-aligned.apk"
+$OutputApk = Join-Path $BuildDir "music_decode-$Configuration.apk"
 $XzJar = Join-Path $ProjectRoot "libs\xz-1.10.jar"
+
+if ($Configuration -eq "release") {
+    $Keystore = $env:MUSIC_DECODE_RELEASE_KEYSTORE
+    $KeyAlias = $env:MUSIC_DECODE_KEY_ALIAS
+    if ([string]::IsNullOrWhiteSpace($Keystore) -or !(Test-Path -LiteralPath $Keystore -PathType Leaf)) {
+        throw "Set MUSIC_DECODE_RELEASE_KEYSTORE to an existing release keystore."
+    }
+    if ([string]::IsNullOrWhiteSpace($KeyAlias)) {
+        throw "Set MUSIC_DECODE_KEY_ALIAS for the release keystore."
+    }
+    if ([string]::IsNullOrWhiteSpace($env:MUSIC_DECODE_STORE_PASSWORD)) {
+        throw "Set MUSIC_DECODE_STORE_PASSWORD for the release keystore."
+    }
+    if ([string]::IsNullOrWhiteSpace($env:MUSIC_DECODE_KEY_PASSWORD)) {
+        throw "Set MUSIC_DECODE_KEY_PASSWORD for the release key."
+    }
+    $KeystorePassword = "env:MUSIC_DECODE_STORE_PASSWORD"
+    $KeyPassword = "env:MUSIC_DECODE_KEY_PASSWORD"
+} else {
+    $SigningDir = Join-Path $ProjectRoot ".signing"
+    $Keystore = Join-Path $SigningDir "debug.keystore"
+    $KeyAlias = "androiddebugkey"
+    $KeystorePassword = "pass:android"
+    $KeyPassword = "pass:android"
+}
 
 $AndroidJar = Join-Path $SdkRoot "platforms\android-35\android.jar"
 $Aapt2 = Join-Path $SdkRoot "build-tools\35.0.0\aapt2.exe"
@@ -42,6 +76,9 @@ foreach ($Path in @($AndroidJar, $Aapt2, $D8, $Zipalign, $ApkSigner, $XzJar)) {
 
 Remove-Item -LiteralPath $BuildDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $GeneratedDir, $ClassesDir, $DexDir, $CompiledResDir | Out-Null
+if ($Configuration -eq "debug") {
+    New-Item -ItemType Directory -Force -Path $SigningDir | Out-Null
+}
 
 Write-Host "[1/6] Compile resources"
 & $Aapt2 compile --dir (Join-Path $ProjectRoot "res") -o $CompiledResDir
@@ -56,8 +93,8 @@ $FlatResources = Get-ChildItem -LiteralPath $CompiledResDir -Filter *.flat -Recu
     --java $GeneratedDir `
     --min-sdk-version 23 `
     --target-sdk-version 35 `
-    --version-code 1 `
-    --version-name 1.0 `
+    --version-code $VersionCode `
+    --version-name $VersionName `
     -A (Join-Path $ProjectRoot "assets") `
     $FlatResources
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
@@ -77,7 +114,8 @@ try {
 } finally {
     Pop-Location
 }
-& $D8 --lib $AndroidJar --min-api 23 --output $DexDir $ClassesJar $XzJar
+$D8Mode = if ($Configuration -eq "release") { "--release" } else { "--debug" }
+& $D8 $D8Mode --lib $AndroidJar --min-api 23 --output $DexDir $ClassesJar $XzJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
 Write-Host "[5/6] Package APK"
@@ -92,7 +130,7 @@ try {
 & $Zipalign -f 4 $UnsignedApk $AlignedApk
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
-if (!(Test-Path $Keystore)) {
+if ($Configuration -eq "debug" -and !(Test-Path $Keystore)) {
     Write-Host "[debug] Generate debug signing key"
     & keytool -genkeypair `
         -keystore $Keystore `
@@ -109,8 +147,10 @@ if (!(Test-Path $Keystore)) {
 Write-Host "[6/6] Sign APK"
 & $ApkSigner sign `
     --ks $Keystore `
-    --ks-pass pass:android `
-    --key-pass pass:android `
+    --ks-key-alias $KeyAlias `
+    --ks-pass $KeystorePassword `
+    --key-pass $KeyPassword `
+    --v4-signing-enabled false `
     --out $OutputApk `
     $AlignedApk
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }

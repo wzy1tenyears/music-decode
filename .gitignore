@@ -20,5 +20,6 @@ cmake-build-*/
 vcpkg_installed/
 
 android-app/build/
+android-app/.signing/
 android-app/local.properties
 test/*.ncm
